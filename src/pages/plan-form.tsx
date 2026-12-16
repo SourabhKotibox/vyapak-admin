@@ -15,9 +15,11 @@ import {
   useCreateSubscriptionPlan,
   useUpdateSubscriptionPlan,
   useGetPlanLimits,
+  getPlanLimits,
   useCreatePlanLimit,
   useUpdatePlanLimit,
 } from "@/lib/api-client";
+import { toEntityId } from "@/lib/utils";
 
 const DURATION_OPTIONS = ["Day", "Week", "Month", "Year"];
 const DEVICE_OPTIONS = ["mobile", "tablet", "tv", "desktop"];
@@ -41,9 +43,14 @@ export default function PlanFormPage() {
 
   const isEdit = !!id && id !== "new";
 
-  const { data: planData } = useGetSubscriptionPlanById(isEdit ? id! : "");
-  // Use list endpoint by planId — returns all limit fields, no need for a second fetch by limit ID
-  const { data: planLimitsData } = useGetPlanLimits(isEdit ? { planId: id! } : undefined);
+  const routePlanId = toEntityId(id);
+  const { data: planData } = useGetSubscriptionPlanById(isEdit ? routePlanId : "");
+  // Filter by this plan. The list is what tells us whether to PUT an existing limit or POST a new one.
+  const {
+    data: planLimitsData,
+    isFetched: limitsFetched,
+    isFetching: limitsFetching,
+  } = useGetPlanLimits(isEdit && routePlanId ? { planId: routePlanId, limit: 20 } : undefined);
 
   const createPlan = useCreateSubscriptionPlan();
   const updatePlan = useUpdateSubscriptionPlan();
@@ -143,23 +150,27 @@ export default function PlanFormPage() {
 
     setSaving(true);
     try {
-      let planId = id;
+      let planId = routePlanId;
+      const priceNum = parseFloat(price);
       const planPayload = {
         name: name.trim(),
         duration,
         durationValue: parseInt(durationValue) || 1,
-        price: parseFloat(price),
+        price: priceNum,
         discount: discountNum,   // percentage — backend recalculates totalPrice
+        totalPrice: Math.round(priceNum * (1 - discountNum / 100) * 100) / 100,
         status,
         description: description.trim(),
         level: parseInt(level) || 1,
       };
 
-      if (isEdit && planId) {
+      // PUT /api/subscription-plans/:id — the id is the plan document id, not the word "edit".
+      if (isEdit) {
+        if (!planId) throw new Error("Missing plan id");
         await updatePlan.mutateAsync({ id: planId, data: planPayload });
       } else {
         const res = await createPlan.mutateAsync(planPayload);
-        planId = res?.data?.id;
+        planId = toEntityId(res?.data?.id) || toEntityId(res?.data?._id);
       }
 
       if (!planId) throw new Error("Failed to get plan ID");
@@ -178,15 +189,29 @@ export default function PlanFormPage() {
         q480p, q720p, q1080p, q1440p, q2k, q4k,
       };
 
-      const existingLimit = planLimitsData?.data?.[0];
-      if (isEdit && existingLimit?.id) {
-        await updateLimit.mutateAsync({ id: existingLimit.id, data: limitPayload });
-      } else if (!isEdit) {
-        // Only create limit for new plans; update handled above
-        await createLimit.mutateAsync(limitPayload);
+      let limits = planLimitsData?.data || [];
+      if (isEdit && (!limitsFetched || limitsFetching)) {
+        const fresh = await getPlanLimits({ planId, limit: 20 });
+        limits = fresh?.data || [];
+      }
+      const existingLimit = limits.find((lim: any) => toEntityId(lim?.planId) === planId);
+      const limitId = toEntityId(existingLimit?.id) || toEntityId(existingLimit?._id);
+
+      if (limitId) {
+        await updateLimit.mutateAsync({ id: limitId, data: limitPayload });
       } else {
-        // Edit but no limit exists yet — create one
-        await createLimit.mutateAsync(limitPayload);
+        try {
+          await createLimit.mutateAsync(limitPayload);
+        } catch (limitErr: any) {
+          // The plan row was already saved. A duplicate limit means we raced the list
+          // and must PUT the existing row instead of failing the whole edit.
+          if (!/already exists/i.test(limitErr?.message || "")) throw limitErr;
+          const fresh = await getPlanLimits({ planId, limit: 5 });
+          const found = (fresh?.data || []).find((lim: any) => toEntityId(lim?.planId) === planId) || fresh?.data?.[0];
+          const foundId = toEntityId(found?.id) || toEntityId(found?._id);
+          if (!foundId) throw limitErr;
+          await updateLimit.mutateAsync({ id: foundId, data: limitPayload });
+        }
       }
 
       toast({ title: isEdit ? "Plan updated successfully!" : "Plan created successfully!" });

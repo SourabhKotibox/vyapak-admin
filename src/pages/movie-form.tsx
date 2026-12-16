@@ -18,6 +18,7 @@ import {
   useGetGenres, useGetLanguagesList, useGetMovieById, useGetCategoriesList,
   useGetSections, getImageUrl, useGetCountries,
 } from "@/lib/api-client";
+import { apiVideoQuality, persistedMediaPath } from "@/lib/utils";
 
 type Tab = "Movie Details" | "Basic Info" | "Quality Info" | "Subtitle Info" | "SEO Settings";
 
@@ -68,7 +69,7 @@ export default function MovieForm() {
   const { toast } = useToast();
   const [, setLocation] = useLocation();
   const { id } = useParams<{ id: string }>();
-  const isEdit = !!id;
+  const isEdit = !!id && id !== "new";
 
   const [activeTab, setActiveTab] = useState<Tab>("Movie Details");
 
@@ -168,8 +169,22 @@ export default function MovieForm() {
 
   const [isSaving, setIsSaving] = useState(false);
 
+  const rememberMediaPath = (media: any, label: string) => {
+    const path = persistedMediaPath(media);
+    if (!path) {
+      toast({
+        title: `${label} was not stored`,
+        description: "The file has no saved path. Upload it again from the media library.",
+        variant: "destructive",
+      });
+    }
+    return path;
+  };
+
   const handleVideoSelect = (media: any) => {
-    setVideoFilePath(media.filePath);
+    const path = rememberMediaPath(media, "Video");
+    if (!path) return;
+    setVideoFilePath(path);
     setVideoPickerOpen(false);
 
     // Auto-fill title if empty
@@ -197,7 +212,7 @@ export default function MovieForm() {
             return {
               id: String(i + 1),
               type: isUrl ? "url" : "local",
-              quality: q.quality || "480p",
+              quality: apiVideoQuality(q.quality || "") || "480p",
               filePath: isUrl ? "" : (q.filePath || ""),
               url: isUrl ? q.url : "",
             };
@@ -329,7 +344,7 @@ export default function MovieForm() {
           return {
             id: String(i + 1),
             type: isUrl ? "url" : "local",
-            quality: q.quality || "480p",
+            quality: apiVideoQuality(q.quality || "") || "480p",
             filePath: isUrl ? "" : (q.url || ""),
             url: isUrl ? q.url : "",
           };
@@ -451,12 +466,12 @@ export default function MovieForm() {
         hlsUrl: videoUploadType === "local" ? videoFilePath : videoUrl,
         videoQualities: qualityEnabled
           ? qualityRows
-              .filter((q) => q.url || q.filePath)
-              .map((q) => ({
-                quality: q.quality as any,
-                url: q.type === "local" ? q.filePath : q.url,
-                size: 0,
-              }))
+              .map((q) => {
+                const quality = apiVideoQuality(q.quality);
+                const url = q.type === "local" ? q.filePath : q.url;
+                return quality && url ? { quality, url, size: 0 } : null;
+              })
+              .filter((q): q is { quality: string; url: string; size: number } => !!q)
           : [],
         subtitles: subtitleRows
           .filter((r) => r.filePath && r.language)
@@ -1159,7 +1174,8 @@ export default function MovieForm() {
                             <SelectItem value="480p">480p</SelectItem>
                             <SelectItem value="720p">720p</SelectItem>
                             <SelectItem value="1080p">1080p</SelectItem>
-                            <SelectItem value="4k">4K</SelectItem>
+                            <SelectItem value="1440p">1440p</SelectItem>
+                            <SelectItem value="2160p">4K (2160p)</SelectItem>
                           </SelectContent>
                         </Select>
                       </div>
@@ -1384,20 +1400,21 @@ export default function MovieForm() {
 
       {/* Media Pickers */}
       <MediaPicker open={thumbnailPickerOpen} onClose={() => setThumbnailPickerOpen(false)}
-        onSelect={(m) => setThumbnail({ filePath: m.filePath, preview: m.url })} source="movie" accept="image/*" />
+        onSelect={(m) => { const path = rememberMediaPath(m, "Thumbnail"); if (path) setThumbnail({ filePath: path, preview: getImageUrl(path) }); }} source="movie" accept="image/*" />
       <MediaPicker open={posterPickerOpen} onClose={() => setPosterPickerOpen(false)}
-        onSelect={(m) => setPoster({ filePath: m.filePath, preview: m.url })} source="movie" accept="image/*" />
+        onSelect={(m) => { const path = rememberMediaPath(m, "Poster"); if (path) setPoster({ filePath: path, preview: getImageUrl(path) }); }} source="movie" accept="image/*" />
       <MediaPicker open={bannerPickerOpen} onClose={() => setBannerPickerOpen(false)}
-        onSelect={(m) => setBanner({ filePath: m.filePath, preview: m.url })} source="movie" accept="image/*" />
+        onSelect={(m) => { const path = rememberMediaPath(m, "Banner"); if (path) setBanner({ filePath: path, preview: getImageUrl(path) }); }} source="movie" accept="image/*" />
       <MediaPicker open={trailerPickerOpen} onClose={() => setTrailerPickerOpen(false)}
-        onSelect={(m) => setTrailerFilePath(m.filePath)} source="movie" accept="video/*" />
+        onSelect={(m) => { const path = rememberMediaPath(m, "Trailer"); if (path) setTrailerFilePath(path); }} source="movie" accept="video/*" />
       <MediaPicker open={videoPickerOpen} onClose={() => setVideoPickerOpen(false)}
         onSelect={handleVideoSelect} source="movie" accept="video/*" />
       <MediaPicker
         open={qualityPickerOpen}
         onClose={() => { setQualityPickerOpen(false); setCurrentQualityRowId(null); }}
         onSelect={(m) => {
-          if (currentQualityRowId) updateQualityRow(currentQualityRowId, "filePath", m.filePath);
+          const path = rememberMediaPath(m, "Quality video");
+          if (path && currentQualityRowId) updateQualityRow(currentQualityRowId, "filePath", path);
         }}
         source="movie" accept="video/*"
       />
@@ -1405,13 +1422,14 @@ export default function MovieForm() {
         open={subtitlePickerOpen}
         onClose={() => { setSubtitlePickerOpen(false); setCurrentSubtitleRowId(null); }}
         onSelect={(m) => {
-          if (currentSubtitleRowId)
-            setSubtitleRows((p) => p.map((r) => r.id === currentSubtitleRowId ? { ...r, filePath: m.filePath } : r));
+          const path = rememberMediaPath(m, "Subtitle");
+          if (path && currentSubtitleRowId)
+            setSubtitleRows((p) => p.map((r) => r.id === currentSubtitleRowId ? { ...r, filePath: path } : r));
         }}
         source="movie" accept=".srt,.vtt,.ass,.ssa"
       />
       <MediaPicker open={seoImagePickerOpen} onClose={() => setSeoImagePickerOpen(false)}
-        onSelect={(m) => setSeoImage({ filePath: m.filePath, preview: m.url })} source="movie" accept="image/*" />
+        onSelect={(m) => { const path = rememberMediaPath(m, "SEO image"); if (path) setSeoImage({ filePath: path, preview: getImageUrl(path) }); }} source="movie" accept="image/*" />
     </div>
   );
 }

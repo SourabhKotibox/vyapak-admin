@@ -23,6 +23,7 @@ import {
   useUpdateSubscriptionPlan,
   useBulkDeleteSubscriptionPlans,
 } from "@/lib/api-client";
+import { toEntityId } from "@/lib/utils";
 
 type Plan = {
   id: string;
@@ -56,7 +57,10 @@ export default function PlansPage() {
   const updatePlan = useUpdateSubscriptionPlan();
   const bulkDeletePlans = useBulkDeleteSubscriptionPlans();
 
-  const plans: Plan[] = plansData?.data || [];
+  const plans: Plan[] = (plansData?.data || []).map((plan: any) => ({
+    ...plan,
+    id: toEntityId(plan.id) || toEntityId(plan._id),
+  }));
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");

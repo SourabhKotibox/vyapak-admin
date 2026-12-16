@@ -18,6 +18,7 @@ import {
   useGetGenres, useGetLanguagesList, useGetCategoriesList,
   useGetSections, getImageUrl, useGetCountries,
 } from "@/lib/api-client";
+import { persistedMediaPath } from "@/lib/utils";
 
 type Tab = "TV Show" | "Basic Info" | "SEO Settings";
 const TABS: Tab[] = ["TV Show", "Basic Info", "SEO Settings"];
@@ -66,7 +67,19 @@ export default function TvShowForm() {
   const { toast } = useToast();
   const [, setLocation] = useLocation();
   const { id } = useParams<{ id: string }>();
-  const isEdit = !!id;
+  const isEdit = !!id && id !== "new";
+
+  const rememberMediaPath = (media: any, label: string) => {
+    const path = persistedMediaPath(media);
+    if (!path) {
+      toast({
+        title: `${label} was not stored`,
+        description: "The file has no saved path. Upload it again from the media library.",
+        variant: "destructive",
+      });
+    }
+    return path;
+  };
 
   const [activeTab, setActiveTab] = useState<Tab>("TV Show");
 
@@ -1096,15 +1109,15 @@ export default function TvShowForm() {
 
       {/* Media Pickers */}
       <MediaPicker open={thumbnailPickerOpen} onClose={() => setThumbnailPickerOpen(false)}
-        onSelect={(m) => setThumbnail({ filePath: m.filePath, preview: m.url })} source="tv-show" accept="image/*" />
+        onSelect={(m) => { const path = rememberMediaPath(m, "Thumbnail"); if (path) setThumbnail({ filePath: path, preview: getImageUrl(path) }); }} source="tv-show" accept="image/*" />
       <MediaPicker open={posterPickerOpen} onClose={() => setPosterPickerOpen(false)}
-        onSelect={(m) => setPoster({ filePath: m.filePath, preview: m.url })} source="tv-show" accept="image/*" />
+        onSelect={(m) => { const path = rememberMediaPath(m, "Poster"); if (path) setPoster({ filePath: path, preview: getImageUrl(path) }); }} source="tv-show" accept="image/*" />
       <MediaPicker open={bannerPickerOpen} onClose={() => setBannerPickerOpen(false)}
-        onSelect={(m) => setBanner({ filePath: m.filePath, preview: m.url })} source="tv-show" accept="image/*" />
+        onSelect={(m) => { const path = rememberMediaPath(m, "Banner"); if (path) setBanner({ filePath: path, preview: getImageUrl(path) }); }} source="tv-show" accept="image/*" />
       <MediaPicker open={trailerPickerOpen} onClose={() => setTrailerPickerOpen(false)}
-        onSelect={(m) => setTrailerFilePath(m.filePath)} source="tv-show" accept="video/*" />
+        onSelect={(m) => { const path = rememberMediaPath(m, "Trailer"); if (path) setTrailerFilePath(path); }} source="tv-show" accept="video/*" />
       <MediaPicker open={seoImagePickerOpen} onClose={() => setSeoImagePickerOpen(false)}
-        onSelect={(m) => setSeoImage({ filePath: m.filePath, preview: m.url })} source="tv-show" accept="image/*" />
+        onSelect={(m) => { const path = rememberMediaPath(m, "SEO image"); if (path) setSeoImage({ filePath: path, preview: getImageUrl(path) }); }} source="tv-show" accept="image/*" />
     </div>
   );
 }

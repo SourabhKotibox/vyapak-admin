@@ -16,6 +16,7 @@ import {
   useGetEpisodeById, useCreateEpisode, useUpdateEpisode,
   useGetLanguagesList, getImageUrl
 } from "@/lib/api-client";
+import { apiVideoQuality, persistedMediaPath } from "@/lib/utils";
 import MediaPicker from "@/components/MediaPicker";
 
 type Tab = "Episode Details" | "Basic Info" | "Subtitle Info";
@@ -112,7 +113,7 @@ export default function EpisodeForm() {
   // API
   const { data: showsData, isLoading: loadingShows } = useGetContentList({
     type: "series",
-    ...(isShortDramaRoute ? { contentType: "drama" } : {}),
+    contentType: isShortDramaRoute ? "drama" : "series",
     limit: 100,
   });
   const { data: seasonsData, isLoading: loadingSeasons } = useGetSeasonList(
@@ -165,7 +166,12 @@ export default function EpisodeForm() {
   }, [showId, seasonList, seasonNumber]);
 
   const handleVideoSelect = (media: any) => {
-    setVideoFilePath(media.filePath);
+    const path = persistedMediaPath(media);
+    if (!path) {
+      toast({ title: "Video was not stored", description: "Upload the file again from the media library.", variant: "destructive" });
+      return;
+    }
+    setVideoFilePath(path);
     setVideoPickerOpen(false);
 
     // Auto-fill title if empty
@@ -203,7 +209,7 @@ export default function EpisodeForm() {
             return {
               id: String(i + 1),
               type: isUrl ? "url" : "local",
-              quality: q.quality || "480p",
+              quality: apiVideoQuality(q.quality || "") || "480p",
               filePath: isUrl ? "" : (q.filePath || ""),
               url: isUrl ? q.url : "",
             };
@@ -307,7 +313,7 @@ export default function EpisodeForm() {
             return {
               id: String(i + 1),
               type: isUrl ? "url" : "local",
-              quality: q.quality || "480p",
+              quality: apiVideoQuality(q.quality || "") || "480p",
               filePath: isUrl ? "" : (q.url || ""),
               url: isUrl ? q.url : "",
             };
@@ -334,6 +340,7 @@ export default function EpisodeForm() {
       return;
     }
 
+    const localVideoPath = videoUploadType === "local" ? videoFilePath : "";
     const payload: any = {
       contentId: showId,
       season: parseInt(seasonNumber) || 1,
@@ -342,8 +349,12 @@ export default function EpisodeForm() {
       description: description || undefined,
       thumbnail: thumbnailUrl || undefined,
       videoUploadType,
-      sourceVideoUrl: videoUploadType === "url" ? videoUrl : "",
-      hlsUrl: videoUploadType === "local" ? videoFilePath : (videoUploadType === "hls" ? videoUrl : ""),
+      // Local files are stored paths (/uploads/...), not remote URLs.
+      // The processor queues HLS from sourceVideoUrl, so the path has to be there
+      // as well as hlsUrl. The API currently clears sourceVideoUrl when
+      // videoUploadType is "local"; playback processing starts once that stops.
+      sourceVideoUrl: videoUploadType === "url" ? videoUrl : localVideoPath,
+      hlsUrl: videoUploadType === "local" ? localVideoPath : (videoUploadType === "hls" ? videoUrl : ""),
       trailerUrl: trailerUrl || undefined,
       isFree,
       isLocked: !isFree && isLocked,
@@ -357,12 +368,12 @@ export default function EpisodeForm() {
       duration: duration ? durationToSecs(duration) : undefined,
       videoQualities: qualityEnabled
         ? qualityRows
-            .filter((q) => q.url || q.filePath)
-            .map((q) => ({
-              quality: q.quality as any,
-              url: q.type === "local" ? q.filePath : q.url,
-              size: 0,
-            }))
+            .map((q) => {
+              const quality = apiVideoQuality(q.quality);
+              const url = q.type === "local" ? q.filePath : q.url;
+              return quality && url ? { quality, url, size: 0 } : null;
+            })
+            .filter((q): q is { quality: string; url: string; size: number } => !!q)
         : [],
     };
 
@@ -485,7 +496,15 @@ export default function EpisodeForm() {
             <MediaPicker
               open={thumbnailPickerOpen}
               onClose={() => setThumbnailPickerOpen(false)}
-              onSelect={(media) => { setThumbnailUrl(media.filePath || media.url); setThumbnailPickerOpen(false); }}
+              onSelect={(media) => {
+                const path = persistedMediaPath(media);
+                if (!path) {
+                  toast({ title: "Thumbnail was not stored", description: "Upload the image again.", variant: "destructive" });
+                  return;
+                }
+                setThumbnailUrl(path);
+                setThumbnailPickerOpen(false);
+              }}
               source="tv-show"
               accept="image/*"
             />
@@ -890,7 +909,12 @@ export default function EpisodeForm() {
         open={qualityPickerOpen}
         onClose={() => { setQualityPickerOpen(false); setCurrentQualityRowId(null); }}
         onSelect={(m) => {
-          if (currentQualityRowId) updateQualityRow(currentQualityRowId, "filePath", m.filePath);
+          const path = persistedMediaPath(m);
+          if (!path) {
+            toast({ title: "Quality video was not stored", variant: "destructive" });
+            return;
+          }
+          if (currentQualityRowId) updateQualityRow(currentQualityRowId, "filePath", path);
         }}
         source="tv-show" accept="video/*"
       />
@@ -898,8 +922,13 @@ export default function EpisodeForm() {
         open={subtitlePickerOpen}
         onClose={() => { setSubtitlePickerOpen(false); setCurrentSubtitleRowId(null); }}
         onSelect={(m) => {
+          const path = persistedMediaPath(m);
+          if (!path) {
+            toast({ title: "Subtitle was not stored", variant: "destructive" });
+            return;
+          }
           if (currentSubtitleRowId)
-            setSubtitleRows((p) => p.map((r) => r.id === currentSubtitleRowId ? { ...r, filePath: m.filePath } : r));
+            setSubtitleRows((p) => p.map((r) => r.id === currentSubtitleRowId ? { ...r, filePath: path } : r));
         }}
         source="tv-show" accept=".srt,.vtt,.ass,.ssa"
       />

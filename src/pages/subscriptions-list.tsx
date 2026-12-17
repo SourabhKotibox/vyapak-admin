@@ -31,6 +31,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useToast } from "@/hooks/use-toast";
+import { formatPlanBilling } from "@/lib/utils";
 import { useSettings } from "@/contexts/SettingsContext";
 import {
   useBulkDeleteSubscriptions,
@@ -319,7 +320,7 @@ export default function SubscriptionsListPage() {
                     </TableCell>
                     <TableCell className="text-foreground font-medium whitespace-nowrap">{sub.userName || sub.userEmail}</TableCell>
                     <TableCell className="text-foreground font-medium whitespace-nowrap">{sub.plan}</TableCell>
-                    <TableCell className="text-muted-foreground whitespace-nowrap">{sub.durationLabel}</TableCell>
+                    <TableCell className="text-muted-foreground whitespace-nowrap">{formatPlanBilling(sub)}</TableCell>
                     <TableCell className="text-muted-foreground whitespace-nowrap">{sub.paymentMethod}</TableCell>
                     <TableCell className="text-muted-foreground whitespace-nowrap">{sub.startDate}</TableCell>
                     <TableCell className="text-muted-foreground whitespace-nowrap">{sub.endDate}</TableCell>

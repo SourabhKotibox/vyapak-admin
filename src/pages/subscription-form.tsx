@@ -15,6 +15,7 @@ import {
   useGetUsersList,
 } from "@/lib/api-client";
 import { useSettings } from "@/contexts/SettingsContext";
+import { BILLING_INTERVALS, parsePlanDuration } from "@/lib/utils";
 
 const inputCls =
   "bg-muted border-border text-foreground placeholder:text-foreground/65 focus:border-primary h-11 rounded-lg text-sm";
@@ -24,7 +25,8 @@ const addDuration = (start: string, dur: string, val: number): string => {
   const d = new Date(start);
   const v = Math.max(1, val);
   const n = dur.toLowerCase();
-  if (n.includes("day")) d.setDate(d.getDate() + v);
+  if (n.includes("forever") || n.includes("lifetime")) d.setFullYear(d.getFullYear() + 100);
+  else if (n.includes("day")) d.setDate(d.getDate() + v);
   else if (n.includes("week")) d.setDate(d.getDate() + v * 7);
   else if (n.includes("year")) d.setFullYear(d.getFullYear() + v);
   else d.setMonth(d.getMonth() + v);
@@ -98,8 +100,9 @@ export default function SubscriptionFormPage() {
     const plan = plans.find((p: any) => String(p.id || p._id) === value);
     if (plan) {
       setPrice(String(plan.totalPrice ?? plan.price ?? ""));
-      setDuration(plan.duration || "Month");
-      setDurationValue(String(plan.durationValue ?? 1));
+      const billing = parsePlanDuration(plan);
+      setDuration(billing.interval);
+      setDurationValue(String(billing.count));
       setTotalOverridden(false);
       setEndDateOverridden(false);
     }
@@ -110,8 +113,9 @@ export default function SubscriptionFormPage() {
     if (!isEdit || !subscription) return;
     setUserId(String(subscription.userId || ""));
     setPlanId(String(subscription.planId || ""));
-    setDuration(subscription.duration || "Month");
-    setDurationValue(String(subscription.durationValue ?? 1));
+    const billing = parsePlanDuration(subscription);
+    setDuration(billing.interval);
+    setDurationValue(String(billing.count));
     setPaymentMethod(subscription.paymentMethod || "-");
     setStartDate(subscription.startDate || new Date().toISOString().split("T")[0]);
     setEndDate(subscription.endDate || "");
@@ -138,7 +142,9 @@ export default function SubscriptionFormPage() {
         userId,
         planId,
         duration,
-        durationValue: parseInt(durationValue) || 1,
+        durationValue: duration === "Forever"
+          ? Math.max(0, parseInt(durationValue, 10) || 0)
+          : Math.max(1, parseInt(durationValue, 10) || 1),
         paymentMethod,
         startDate,
         endDate: endDate || derivedEndDate,
@@ -226,7 +232,7 @@ export default function SubscriptionFormPage() {
                 <SelectContent className="bg-popover border-border text-foreground max-h-60">
                   {plans.map((p: any) => (
                     <SelectItem key={p.id || p._id} value={String(p.id || p._id)}>
-                      {p.name} — {settings?.currencyPosition === "before" ? `${settings?.currencySymbol || '₹'}${Number(p.totalPrice ?? p.price).toFixed(settings?.decimalPlaces ?? 2)}` : `${Number(p.totalPrice ?? p.price).toFixed(settings?.decimalPlaces ?? 2)} ${settings?.currencySymbol || '₹'}`} / {p.durationValue} {p.duration}
+                      {p.name} — {settings?.currencyPosition === "before" ? `${settings?.currencySymbol || '₹'}${Number(p.totalPrice ?? p.price).toFixed(settings?.decimalPlaces ?? 2)}` : `${Number(p.totalPrice ?? p.price).toFixed(settings?.decimalPlaces ?? 2)} ${settings?.currencySymbol || '₹'}`} / {parsePlanDuration(p).count} {parsePlanDuration(p).interval}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -255,10 +261,9 @@ export default function SubscriptionFormPage() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent className="bg-popover border-border text-foreground">
-                  <SelectItem value="Day">Day</SelectItem>
-                  <SelectItem value="Week">Week</SelectItem>
-                  <SelectItem value="Month">Month</SelectItem>
-                  <SelectItem value="Year">Year</SelectItem>
+                  {BILLING_INTERVALS.map((interval) => (
+                    <SelectItem key={interval} value={interval}>{interval}</SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>

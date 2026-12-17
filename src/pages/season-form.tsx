@@ -11,17 +11,10 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { getImageUrl, useGetContentList, useCreateEpisode } from "@/lib/api-client";
+import { persistedMediaPath, toEntityId } from "@/lib/utils";
 import MediaPicker from "@/components/MediaPicker";
 
 type PosterState = { filePath: string; preview: string };
-
-const getPersistedMediaPath = (media: any): string => {
-  const path = media?.filePath || media?.url;
-  if (typeof path !== "string" || !path.trim() || path.startsWith("blob:") || path.startsWith("data:")) {
-    return "";
-  }
-  return path;
-};
 
 export default function SeasonForm() {
   const { toast } = useToast();
@@ -113,9 +106,12 @@ export default function SeasonForm() {
                     {isShortDrama ? "No short dramas found. Create one first." : "No TV shows found. Create one first."}
                   </SelectItem>
                 ) : (
-                  tvShows.map((show) => (
-                    <SelectItem key={show._id} value={show._id}>{show.title}</SelectItem>
-                  ))
+                  tvShows.map((show) => {
+                    const showKey = toEntityId(show.id) || toEntityId(show._id);
+                    return (
+                      <SelectItem key={showKey} value={showKey}>{show.title}</SelectItem>
+                    );
+                  })
                 )}
               </SelectContent>
             </Select>
@@ -164,7 +160,7 @@ export default function SeasonForm() {
             open={posterPickerOpen}
             onClose={() => setPosterPickerOpen(false)}
             onSelect={(media) => {
-              const filePath = getPersistedMediaPath(media);
+              const filePath = persistedMediaPath(media);
               if (!filePath) {
                 toast({ title: "Poster selection failed", description: "The image was not saved to storage. Please try again.", variant: "destructive" });
                 return;

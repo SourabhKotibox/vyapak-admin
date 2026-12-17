@@ -44,6 +44,9 @@ import {
   useGetCategoriesList,
   useUpdateContent,
   useCreateContent,
+  useAppendContentVideo,
+  useGetGenres,
+  useGetLanguagesList,
   getImageUrl,
 } from "@/lib/api-client";
 
@@ -65,8 +68,13 @@ export default function ShowForm() {
   const { data: categoriesData } = useGetCategoriesList();
   const updateMutation = useUpdateContent();
   const createMutation = useCreateContent();
+  const appendVideoMutation = useAppendContentVideo();
 
   const categories = categoriesData?.data || [];
+  const { data: genresCatalog } = useGetGenres({ page: 1, limit: 200 });
+  const { data: languagesCatalog } = useGetLanguagesList();
+  const genreRecords = genresCatalog?.data || [];
+  const languageRecords = languagesCatalog?.data || [];
 
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadSpeed, setUploadSpeed] = useState("");
@@ -107,8 +115,8 @@ export default function ShowForm() {
         status: (data.status === "published" || data.status === "active") ? "active" : "inactive",
         featured: data.featured || false,
         trending: data.trending || false,
-        genres: (data.genres || []).join(", "),
-        languages: (data.languages || []).join(", "),
+        genres: (data.genres || []).map((g: any) => (typeof g === "string" ? g : g?.name || g?._id || "")).filter(Boolean).join(", "),
+        languages: (data.languages || []).map((l: any) => (typeof l === "string" ? l : l?.name || l?._id || "")).filter(Boolean).join(", "),
         thumbnail: data.thumbnail || "",
         bannerImage: data.bannerImage || "",
         videoUrl: "",
@@ -121,81 +129,139 @@ export default function ShowForm() {
     }
   }, [showData, isCreate]);
 
+  const resolveRefs = (raw: string, records: any[]) => {
+    const ids: string[] = [];
+    const missing: string[] = [];
+    for (const part of raw.split(",").map((value) => value.trim()).filter(Boolean)) {
+      if (/^[a-f0-9]{24}$/i.test(part)) {
+        ids.push(part);
+        continue;
+      }
+      const match = records.find((record) => String(record?.name || "").toLowerCase() === part.toLowerCase());
+      const id = match?._id || match?.id;
+      if (id) ids.push(String(id));
+      else missing.push(part);
+    }
+    return { ids, missing };
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!formData.title.trim()) {
+      toast({ title: "Title is required", variant: "destructive" });
+      return;
+    }
+
+    // POST /contents expects JSON matching the Content schema. Genres and languages
+    // are ObjectId refs — free-text names are omitted so they don't fail the cast.
+    const genres = resolveRefs(formData.genres, genreRecords);
+    const languages = resolveRefs(formData.languages, languageRecords);
+    const genreIds = genres.ids;
+    const languageIds = languages.ids;
+    const unmatched = [...genres.missing, ...languages.missing];
+    const seriesPayload: Record<string, unknown> = {
+      title: formData.title.trim(),
+      description: formData.description,
+      shortDescription: formData.shortDescription,
+      thumbnail: formData.thumbnail,
+      bannerImage: formData.bannerImage,
+      categories: formData.categories,
+      featured: formData.featured,
+      trending: formData.trending,
+      status: formData.status === "inactive" || formData.status === "draft" ? "draft" : "published",
+      type: "series",
+      contentType: "series",
+    };
+    if (genreIds.length) seriesPayload.genres = genreIds;
+    if (languageIds.length) seriesPayload.languages = languageIds;
+
     try {
       if (isCreate) {
+        if (videoMode === "upload" && !videoFile) {
+          toast({ title: "Choose a video file to upload", variant: "destructive" });
+          return;
+        }
+        if (videoMode === "url" && !formData.videoUrl.trim()) {
+          toast({ title: "Enter a video URL", variant: "destructive" });
+          return;
+        }
+
         setIsUploading(true);
         setUploadProgress(0);
         setUploadSpeed("");
         uploadStartRef.current = null;
-      
-        const formDataToSend = new FormData();
-        formDataToSend.append("title", formData.title);
-        formDataToSend.append("subtitle", formData.shortDescription);
-        formDataToSend.append("description", formData.description);
-        formDataToSend.append("genres", formData.genres);
-        formDataToSend.append("languages", formData.languages);
-        formDataToSend.append("categoryIds", formData.categories.join(","));
-        formDataToSend.append("reelDurationMinutes", formData.reelDurationMinutes.toString());
+
+        const created = await createMutation.mutateAsync({ data: seriesPayload });
+        const contentId = created?.data?.id || created?.data?._id;
+        if (!contentId) throw new Error("Series was created but the server did not return an id");
+
+        // Episode video is a separate multipart call: POST /contents/:id/videos
+        // with field name videoFile (or videoUrl). That route slices the file into episodes.
+        const videoBody = new FormData();
+        videoBody.append("reelDurationMinutes", String(formData.reelDurationMinutes));
         if (formData.totalDurationMinutes) {
-          formDataToSend.append("totalDurationMinutes", formData.totalDurationMinutes);
+          videoBody.append("totalDurationMinutes", String(formData.totalDurationMinutes));
         }
-        formDataToSend.append("freeEpisodeCount", formData.freeEpisodeCount.toString());
-        formDataToSend.append("lockEpisodes", formData.lockEpisodes.toString());
-
-        if (formData.thumbnail) {
-          formDataToSend.append("thumbnail", formData.thumbnail);
-        }
-        if (formData.bannerImage) {
-          formDataToSend.append("bannerImage", formData.bannerImage);
-        }
-
+        videoBody.append("freeEpisodeCount", String(formData.freeEpisodeCount));
+        videoBody.append("lockEpisodes", String(formData.lockEpisodes));
+        videoBody.append("season", "1");
         if (videoMode === "url") {
-          if (formData.videoUrl) {
-            formDataToSend.append("videoUrl", formData.videoUrl);
-          }
+          videoBody.append("videoUrl", formData.videoUrl.trim());
         } else if (videoFile) {
-          formDataToSend.append("videoFile", videoFile);
+          videoBody.append("videoFile", videoFile);
         }
 
         const onUploadProgress = (progress: UploadProgress) => {
-          if (!uploadStartRef.current) {
-            uploadStartRef.current = Date.now();
-          }
-
+          if (!uploadStartRef.current) uploadStartRef.current = Date.now();
           const percentage = progress.total
             ? Math.round((progress.loaded / progress.total) * 100)
             : 0;
           const elapsedSeconds = (Date.now() - uploadStartRef.current) / 1000;
           const bytesPerSecond = elapsedSeconds > 0 ? progress.loaded / elapsedSeconds : 0;
-
           setUploadProgress(percentage);
           setUploadSpeed(formatUploadSpeed(bytesPerSecond));
         };
 
-        await createMutation.mutateAsync({ data: formDataToSend, onUploadProgress });
-        toast({ title: "Show created successfully! HLS processing started in background." });
+        try {
+          await appendVideoMutation.mutateAsync({ contentId, data: videoBody, onUploadProgress });
+          toast({
+            title: "Series created",
+            description: unmatched.length
+              ? `Video uploaded. These names are not in the catalog and were skipped: ${unmatched.join(", ")}.`
+              : "The video was uploaded and episodes are being created.",
+          });
+        } catch (videoError: any) {
+          toast({
+            title: "Series saved, but the video upload failed",
+            description: videoError?.message || "Open the series and upload the video again.",
+            variant: "destructive",
+          });
+        }
 
         queryClient.invalidateQueries({ queryKey: ["content-list"] });
+        queryClient.invalidateQueries({ queryKey: ["episode-list"] });
+        queryClient.invalidateQueries({ queryKey: ["season-list"] });
         queryClient.invalidateQueries({ queryKey: ["categories-list"] });
         queryClient.invalidateQueries({ queryKey: ["categories-with-content"] });
         setLocation("/shows");
       } else {
-        const payload = {
-          ...formData,
-          genres: formData.genres.split(",").map((g) => g.trim()).filter(Boolean),
-          languages: formData.languages.split(",").map((l) => l.trim()).filter(Boolean),
-        };
-
-        await updateMutation.mutateAsync({ id, data: payload });
-        toast({ title: "Show updated successfully!" });
+        await updateMutation.mutateAsync({ id, data: seriesPayload });
+        toast({
+          title: "Series updated",
+          description: unmatched.length
+            ? `Skipped names that are not in the catalog: ${unmatched.join(", ")}.`
+            : undefined,
+        });
         queryClient.invalidateQueries({ queryKey: ["content-list"] });
         queryClient.invalidateQueries({ queryKey: ["content", id] });
         queryClient.invalidateQueries({ queryKey: ["categories-with-content"] });
+        setLocation("/shows");
       }
-    } catch (error) {
-      toast({ title: "Something went wrong", variant: "destructive" });
+    } catch (error: any) {
+      toast({
+        title: error?.message || "Could not save the series",
+        variant: "destructive",
+      });
     } finally {
       if (isCreate) {
         setIsUploading(false);

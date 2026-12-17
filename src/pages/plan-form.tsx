@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useLocation, useParams } from "wouter";
 import { Button } from "@/components/ui/button";
 import { useSettings } from "@/contexts/SettingsContext";
@@ -15,11 +15,11 @@ import {
   useCreateSubscriptionPlan,
   useUpdateSubscriptionPlan,
   useGetPlanLimits,
+  getPlanLimits,
   useCreatePlanLimit,
   useUpdatePlanLimit,
 } from "@/lib/api-client";
-
-const DURATION_OPTIONS = ["Day", "Week", "Month", "Year"];
+import { BILLING_INTERVALS, parsePlanDuration, toEntityId } from "@/lib/utils";
 const DEVICE_OPTIONS = ["mobile", "tablet", "tv", "desktop"];
 
 const inputCls =
@@ -41,9 +41,14 @@ export default function PlanFormPage() {
 
   const isEdit = !!id && id !== "new";
 
-  const { data: planData } = useGetSubscriptionPlanById(isEdit ? id! : "");
-  // Use list endpoint by planId — returns all limit fields, no need for a second fetch by limit ID
-  const { data: planLimitsData } = useGetPlanLimits(isEdit ? { planId: id! } : undefined);
+  const routePlanId = toEntityId(id);
+  const { data: planData } = useGetSubscriptionPlanById(isEdit ? routePlanId : "");
+  // Filter by this plan. The list is what tells us whether to PUT an existing limit or POST a new one.
+  const {
+    data: planLimitsData,
+    isFetched: limitsFetched,
+    isFetching: limitsFetching,
+  } = useGetPlanLimits(isEdit && routePlanId ? { planId: routePlanId, limit: 20 } : undefined);
 
   const createPlan = useCreateSubscriptionPlan();
   const updatePlan = useUpdateSubscriptionPlan();
@@ -86,24 +91,34 @@ export default function PlanFormPage() {
     return Math.round(p * (1 - d / 100) * 100) / 100;
   }, [price, discount]);
 
-  // ─── Populate on edit ───────────────────────────────────────────────────────
+  // Hydrate once per plan. A later refetch must not snap the interval back to the
+  // previous value while the admin is still editing.
+  const hydratedPlanId = useRef<string | null>(null);
   useEffect(() => {
     if (!isEdit || !planData?.data) return;
+    const loadedId = toEntityId(planData.data.id) || toEntityId(planData.data._id) || routePlanId;
+    if (!loadedId || hydratedPlanId.current === loadedId) return;
+    hydratedPlanId.current = loadedId;
     const p = planData.data;
+    const billing = parsePlanDuration(p);
     setName(p.name || "");
-    setDuration(p.duration || "Month");
-    setDurationValue(String(p.durationValue ?? 1));
+    setDuration(billing.interval);
+    setDurationValue(String(billing.count));
     setPrice(p.price != null ? String(p.price) : "");
     setDiscount(p.discount != null ? String(p.discount) : "0");
     setStatus(p.status !== false);
     setDescription(p.description || "");
     setLevel(String(p.level ?? 1));
-  }, [isEdit, planData]);
+  }, [isEdit, planData, routePlanId]);
 
+  const hydratedLimits = useRef(false);
   useEffect(() => {
-    if (!isEdit) return;
-    const lim = planLimitsData?.data?.[0];
+    if (!isEdit || hydratedLimits.current) return;
+    const lim = (planLimitsData?.data || []).find(
+      (row: any) => toEntityId(row?.planId) === routePlanId
+    );
     if (!lim) return;
+    hydratedLimits.current = true;
     setVideoCast(!!lim.videoCast);
     setAds(!!lim.ads);
     setDeviceLimit(!!lim.deviceLimit);
@@ -119,7 +134,7 @@ export default function PlanFormPage() {
     setQ1440p(!!lim.q1440p);
     setQ2k(!!lim.q2k);
     setQ4k(!!lim.q4k);
-  }, [isEdit, planLimitsData]);
+  }, [isEdit, planLimitsData, routePlanId]);
 
   const toggleDevice = (device: string) =>
     setSupportedDevices((prev) =>
@@ -143,23 +158,29 @@ export default function PlanFormPage() {
 
     setSaving(true);
     try {
-      let planId = id;
+      let planId = routePlanId;
+      const priceNum = parseFloat(price);
       const planPayload = {
         name: name.trim(),
         duration,
-        durationValue: parseInt(durationValue) || 1,
-        price: parseFloat(price),
+        durationValue: duration === "Forever"
+          ? Math.max(0, parseInt(durationValue, 10) || 0)
+          : Math.max(1, parseInt(durationValue, 10) || 1),
+        price: priceNum,
         discount: discountNum,   // percentage — backend recalculates totalPrice
+        totalPrice: Math.round(priceNum * (1 - discountNum / 100) * 100) / 100,
         status,
         description: description.trim(),
         level: parseInt(level) || 1,
       };
 
-      if (isEdit && planId) {
+      // PUT /api/subscription-plans/:id — the id is the plan document id, not the word "edit".
+      if (isEdit) {
+        if (!planId) throw new Error("Missing plan id");
         await updatePlan.mutateAsync({ id: planId, data: planPayload });
       } else {
         const res = await createPlan.mutateAsync(planPayload);
-        planId = res?.data?.id;
+        planId = toEntityId(res?.data?.id) || toEntityId(res?.data?._id);
       }
 
       if (!planId) throw new Error("Failed to get plan ID");
@@ -178,15 +199,29 @@ export default function PlanFormPage() {
         q480p, q720p, q1080p, q1440p, q2k, q4k,
       };
 
-      const existingLimit = planLimitsData?.data?.[0];
-      if (isEdit && existingLimit?.id) {
-        await updateLimit.mutateAsync({ id: existingLimit.id, data: limitPayload });
-      } else if (!isEdit) {
-        // Only create limit for new plans; update handled above
-        await createLimit.mutateAsync(limitPayload);
+      let limits = planLimitsData?.data || [];
+      if (isEdit && (!limitsFetched || limitsFetching)) {
+        const fresh = await getPlanLimits({ planId, limit: 20 });
+        limits = fresh?.data || [];
+      }
+      const existingLimit = limits.find((lim: any) => toEntityId(lim?.planId) === planId);
+      const limitId = toEntityId(existingLimit?.id) || toEntityId(existingLimit?._id);
+
+      if (limitId) {
+        await updateLimit.mutateAsync({ id: limitId, data: limitPayload });
       } else {
-        // Edit but no limit exists yet — create one
-        await createLimit.mutateAsync(limitPayload);
+        try {
+          await createLimit.mutateAsync(limitPayload);
+        } catch (limitErr: any) {
+          // The plan row was already saved. A duplicate limit means we raced the list
+          // and must PUT the existing row instead of failing the whole edit.
+          if (!/already exists/i.test(limitErr?.message || "")) throw limitErr;
+          const fresh = await getPlanLimits({ planId, limit: 5 });
+          const found = (fresh?.data || []).find((lim: any) => toEntityId(lim?.planId) === planId) || fresh?.data?.[0];
+          const foundId = toEntityId(found?.id) || toEntityId(found?._id);
+          if (!foundId) throw limitErr;
+          await updateLimit.mutateAsync({ id: foundId, data: limitPayload });
+        }
       }
 
       toast({ title: isEdit ? "Plan updated successfully!" : "Plan created successfully!" });
@@ -244,11 +279,11 @@ export default function PlanFormPage() {
             </Label>
             <Select value={duration} onValueChange={setDuration}>
               <SelectTrigger className="bg-muted border-border text-foreground h-11 rounded-lg text-sm">
-                <SelectValue placeholder="Select duration" />
+                <SelectValue placeholder="Select interval" />
               </SelectTrigger>
               <SelectContent className="bg-popover border-border text-foreground">
-                {DURATION_OPTIONS.map((d) => (
-                  <SelectItem key={d} value={d}>{d}</SelectItem>
+                {BILLING_INTERVALS.map((interval) => (
+                  <SelectItem key={interval} value={interval}>{interval}</SelectItem>
                 ))}
               </SelectContent>
             </Select>

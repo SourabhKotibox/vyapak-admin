@@ -22,6 +22,7 @@ import { useToast } from "@/hooks/use-toast";
 import {
   useGetContentList, useDeleteContent, useUpdateContent, getImageUrl,
 } from "@/lib/api-client";
+import { toEntityId } from "@/lib/utils";
 
 const PAGE_SIZE = 20;
 
@@ -47,7 +48,10 @@ export default function TvShowsPage() {
   const deleteMutation = useDeleteContent();
   const updateMutation = useUpdateContent();
 
-  const allShows: any[] = data?.data || [];
+  const allShows: any[] = (data?.data || []).map((show: any) => ({
+    ...show,
+    _id: toEntityId(show.id) || toEntityId(show._id),
+  }));
   const pagination = data?.pagination;
   const totalPages = pagination?.pages || 1;
 

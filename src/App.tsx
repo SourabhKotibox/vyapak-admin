@@ -123,6 +123,10 @@ import BannerShowDetail from "@/pages/banner-show-detail";
 import ShowsPage from "@/pages/shows";
 import ShowForm from "@/pages/show-form";
 import ShowDetail from "@/pages/show-detail";
+import MoviesPage from "@/pages/movies";
+import MovieForm from "@/pages/movie-form";
+import TvShowsPage from "@/pages/tv-shows";
+import TvShowForm from "@/pages/tv-show-form";
 import PagesPage from "@/pages/pages";
 import PageForm from "@/pages/page-form";
 import AdsPage from "@/pages/ads";
@@ -207,6 +211,8 @@ const routePermissions: Record<string, string | null> = {
   "/languages": "languages",
   "/genres": "genres",
   "/shows": "shows",
+  "/movies": "movies",
+  "/tv-shows": "shows",
   "/seasons": "shows",
   "/episodes": "shows",
   "/categories": "categories",
@@ -322,6 +328,12 @@ function AdminRoutes() {
         <Route path="/shows/:id/edit" component={ShowForm} />
         <Route path="/shows/:id" component={ShowDetail} />
         <Route path="/shows" component={ShowsPage} />
+        <Route path="/movies/new" component={MovieForm} />
+        <Route path="/movies/:id/edit" component={MovieForm} />
+        <Route path="/movies" component={MoviesPage} />
+        <Route path="/tv-shows/new" component={TvShowForm} />
+        <Route path="/tv-shows/:id/edit" component={TvShowForm} />
+        <Route path="/tv-shows" component={TvShowsPage} />
         <Route path="/seasons/new" component={SeasonForm} />
               <Route path="/seasons/:id/edit" component={SeasonForm} />
               <Route path="/seasons" component={SeasonsPage} />

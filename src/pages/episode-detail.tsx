@@ -12,7 +12,7 @@ import Hls from "hls.js";
 import { useGetWebSubscriptionPlans, useCreateSubscription, useGetWebDetail, getImageUrl, useGetPublicAds, useGetAppProfile, useToggleLike, useRequestDownload, useRemoveDownload, useGetWishlist, useToggleWishlist, useSaveWatchProgress, useGetWatchProgress, getOfflineVideoUrl, useGetDownloads, cacheDownloadedVideo, removeOfflineVideo, useRecordView, useRecordShare } from "@/lib/api-client";
 import { PlayerPrerollAd } from "@/components/AdComponents";
 import { useToast } from "@/hooks/use-toast";
-import { formatPlanName, clearAppAuthSession } from "@/lib/utils";
+import { formatPlanName, clearAppAuthSession, formatPlanBilling, formatPlanUnit } from "@/lib/utils";
 import { useQueryClient } from "@tanstack/react-query";
 /* ─── AD OVERLAY ─── */
 function AdOverlay({ ad, onSkip }: { ad: any; onSkip: () => void }) {
@@ -1090,11 +1090,11 @@ function LockPopup({ episodeNum, onClose, onSubscribed }: { episodeNum: number; 
                       </div>
                       <div className="text-right">
                         <span className="text-foreground font-black text-lg">₹{plan.totalPrice || plan.price}</span>
-                        <span className="text-foreground/80 text-[10px] block">/ {plan.duration || 'month'}</span>
+                        <span className="text-foreground/80 text-[10px] block">/ {formatPlanUnit(plan)}</span>
                       </div>
                     </div>
                     <div className="flex items-center justify-between mt-3 pt-3 border-t border-zinc-800 text-[11px] text-foreground/80">
-                      <span>Valid: <strong className="text-foreground">{plan.durationValue} {plan.duration}</strong></span>
+                      <span>Valid: <strong className="text-foreground">{formatPlanBilling(plan)}</strong></span>
                       {plan.discount > 0 && <span className="text-amber-400 font-bold">{plan.discount}% off</span>}
                       <button
                         onClick={() => handleSubscribe(plan)}

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useLocation, useParams } from "wouter";
 import { Button } from "@/components/ui/button";
 import { useSettings } from "@/contexts/SettingsContext";
@@ -19,9 +19,7 @@ import {
   useCreatePlanLimit,
   useUpdatePlanLimit,
 } from "@/lib/api-client";
-import { toEntityId } from "@/lib/utils";
-
-const DURATION_OPTIONS = ["Day", "Week", "Month", "Year"];
+import { BILLING_INTERVALS, parsePlanDuration, toEntityId } from "@/lib/utils";
 const DEVICE_OPTIONS = ["mobile", "tablet", "tv", "desktop"];
 
 const inputCls =
@@ -93,24 +91,34 @@ export default function PlanFormPage() {
     return Math.round(p * (1 - d / 100) * 100) / 100;
   }, [price, discount]);
 
-  // ─── Populate on edit ───────────────────────────────────────────────────────
+  // Hydrate once per plan. A later refetch must not snap the interval back to the
+  // previous value while the admin is still editing.
+  const hydratedPlanId = useRef<string | null>(null);
   useEffect(() => {
     if (!isEdit || !planData?.data) return;
+    const loadedId = toEntityId(planData.data.id) || toEntityId(planData.data._id) || routePlanId;
+    if (!loadedId || hydratedPlanId.current === loadedId) return;
+    hydratedPlanId.current = loadedId;
     const p = planData.data;
+    const billing = parsePlanDuration(p);
     setName(p.name || "");
-    setDuration(p.duration || "Month");
-    setDurationValue(String(p.durationValue ?? 1));
+    setDuration(billing.interval);
+    setDurationValue(String(billing.count));
     setPrice(p.price != null ? String(p.price) : "");
     setDiscount(p.discount != null ? String(p.discount) : "0");
     setStatus(p.status !== false);
     setDescription(p.description || "");
     setLevel(String(p.level ?? 1));
-  }, [isEdit, planData]);
+  }, [isEdit, planData, routePlanId]);
 
+  const hydratedLimits = useRef(false);
   useEffect(() => {
-    if (!isEdit) return;
-    const lim = planLimitsData?.data?.[0];
+    if (!isEdit || hydratedLimits.current) return;
+    const lim = (planLimitsData?.data || []).find(
+      (row: any) => toEntityId(row?.planId) === routePlanId
+    );
     if (!lim) return;
+    hydratedLimits.current = true;
     setVideoCast(!!lim.videoCast);
     setAds(!!lim.ads);
     setDeviceLimit(!!lim.deviceLimit);
@@ -126,7 +134,7 @@ export default function PlanFormPage() {
     setQ1440p(!!lim.q1440p);
     setQ2k(!!lim.q2k);
     setQ4k(!!lim.q4k);
-  }, [isEdit, planLimitsData]);
+  }, [isEdit, planLimitsData, routePlanId]);
 
   const toggleDevice = (device: string) =>
     setSupportedDevices((prev) =>
@@ -155,7 +163,9 @@ export default function PlanFormPage() {
       const planPayload = {
         name: name.trim(),
         duration,
-        durationValue: parseInt(durationValue) || 1,
+        durationValue: duration === "Forever"
+          ? Math.max(0, parseInt(durationValue, 10) || 0)
+          : Math.max(1, parseInt(durationValue, 10) || 1),
         price: priceNum,
         discount: discountNum,   // percentage — backend recalculates totalPrice
         totalPrice: Math.round(priceNum * (1 - discountNum / 100) * 100) / 100,
@@ -269,11 +279,11 @@ export default function PlanFormPage() {
             </Label>
             <Select value={duration} onValueChange={setDuration}>
               <SelectTrigger className="bg-muted border-border text-foreground h-11 rounded-lg text-sm">
-                <SelectValue placeholder="Select duration" />
+                <SelectValue placeholder="Select interval" />
               </SelectTrigger>
               <SelectContent className="bg-popover border-border text-foreground">
-                {DURATION_OPTIONS.map((d) => (
-                  <SelectItem key={d} value={d}>{d}</SelectItem>
+                {BILLING_INTERVALS.map((interval) => (
+                  <SelectItem key={interval} value={interval}>{interval}</SelectItem>
                 ))}
               </SelectContent>
             </Select>

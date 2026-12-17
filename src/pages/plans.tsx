@@ -22,8 +22,9 @@ import {
   useDeleteSubscriptionPlan,
   useUpdateSubscriptionPlan,
   useBulkDeleteSubscriptionPlans,
+  useGetPlanLimits,
 } from "@/lib/api-client";
-import { toEntityId } from "@/lib/utils";
+import { formatPlanBilling, planLimitSummary, toEntityId } from "@/lib/utils";
 
 type Plan = {
   id: string;
@@ -53,6 +54,7 @@ export default function PlansPage() {
   };
 
   const { data: plansData, isLoading } = useGetSubscriptionPlans({ limit: 100 });
+  const { data: limitsData } = useGetPlanLimits({ limit: 100 });
   const deletePlan = useDeleteSubscriptionPlan();
   const updatePlan = useUpdateSubscriptionPlan();
   const bulkDeletePlans = useBulkDeleteSubscriptionPlans();
@@ -120,8 +122,11 @@ export default function PlansPage() {
     setConfirmDelete(null);
   };
 
-  const durationLabel = (p: Plan) =>
-    `${p.durationValue} ${p.duration}${p.durationValue > 1 ? "s" : ""}`;
+  const limitsByPlan = new Map<string, any>();
+  for (const limit of limitsData?.data || []) {
+    const key = toEntityId(limit?.planId);
+    if (key) limitsByPlan.set(key, limit);
+  }
 
   return (
     <div className="space-y-5">
@@ -189,7 +194,8 @@ export default function PlansPage() {
                     className="border-border data-[state=checked]:bg-primary data-[state=checked]:border-red-600" />
                 </TableHead>
                 <TableHead className="text-foreground/70 font-semibold text-xs uppercase tracking-wide">Name</TableHead>
-                <TableHead className="text-foreground/70 font-semibold text-xs uppercase tracking-wide">Duration</TableHead>
+                <TableHead className="text-foreground/70 font-semibold text-xs uppercase tracking-wide">Interval</TableHead>
+                <TableHead className="text-foreground/70 font-semibold text-xs uppercase tracking-wide">Limits</TableHead>
                 <TableHead className="text-foreground/70 font-semibold text-xs uppercase tracking-wide">Level</TableHead>
                 <TableHead className="text-foreground/70 font-semibold text-xs uppercase tracking-wide">Price</TableHead>
                 <TableHead className="text-foreground/70 font-semibold text-xs uppercase tracking-wide">Discount</TableHead>
@@ -202,13 +208,13 @@ export default function PlansPage() {
             <TableBody>
               {isLoading ? (
                 <TableRow className="border-border">
-                  <TableCell colSpan={10} className="text-center text-foreground/65 py-14">
+                  <TableCell colSpan={11} className="text-center text-foreground/65 py-14">
                     Loading plans...
                   </TableCell>
                 </TableRow>
               ) : paginated.length === 0 ? (
                 <TableRow className="border-border">
-                  <TableCell colSpan={10} className="text-center text-foreground/65 py-14">
+                  <TableCell colSpan={11} className="text-center text-foreground/65 py-14">
                     {searchQuery || statusFilter !== "all"
                       ? "No plans match your filters"
                       : "No plans yet. Click New Plan to create one."}
@@ -227,8 +233,13 @@ export default function PlansPage() {
                     </TableCell>
                     <TableCell>
                       <span className="px-2.5 py-1 rounded-full bg-muted text-foreground text-xs font-medium border border-border">
-                        {durationLabel(plan)}
+                        {formatPlanBilling(plan)}
                       </span>
+                    </TableCell>
+                    <TableCell className="max-w-[220px]">
+                      <p className="text-foreground/70 text-xs" title={planLimitSummary(limitsByPlan.get(plan.id))}>
+                        {planLimitSummary(limitsByPlan.get(plan.id))}
+                      </p>
                     </TableCell>
                     <TableCell>
                       <span className="text-muted-foreground font-medium text-sm">{plan.level}</span>

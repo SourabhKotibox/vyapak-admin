@@ -19,6 +19,7 @@ import {
   useCreatePlanLimit,
   useUpdatePlanLimit,
 } from "@/lib/api-client";
+import { toEntityId } from "@/lib/utils";
 
 const DEVICE_OPTIONS = ["mobile", "tablet", "tv", "desktop"];
 
@@ -66,7 +67,7 @@ export default function PlanLimitFormPage() {
     if (isEdit && existingLimitData?.data) {
       const limit = existingLimitData.data;
       setForm({
-        planId: limit.planId,
+        planId: toEntityId(limit.planId),
         videoCast: limit.videoCast,
         ads: limit.ads,
         deviceLimit: limit.deviceLimit,
@@ -139,7 +140,7 @@ export default function PlanLimitFormPage() {
     }
   };
 
-  const selectedPlan = plans.find((p: any) => String(p.id || p._id) === form.planId);
+  const selectedPlan = plans.find((p: any) => (toEntityId(p.id) || toEntityId(p._id)) === form.planId);
 
   return (
     <div className="space-y-6">
@@ -181,7 +182,7 @@ export default function PlanLimitFormPage() {
             </SelectTrigger>
             <SelectContent className="bg-muted border-border text-foreground">
               {plans.map((p: any) => (
-                <SelectItem key={p.id || p._id} value={String(p.id || p._id)}>
+                <SelectItem key={toEntityId(p.id) || toEntityId(p._id)} value={toEntityId(p.id) || toEntityId(p._id)}>
                   {p.name}
                 </SelectItem>
               ))}

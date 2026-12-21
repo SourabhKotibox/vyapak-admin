@@ -3,6 +3,7 @@ import { X, Crown, Check, Loader2, Sparkles, Flame, Play } from "lucide-react";
 import { useSettings } from "@/contexts/SettingsContext";
 import { useGetWebSubscriptionPlans, useCreateSubscriptionRazorpayOrder, useVerifySubscriptionRazorpayPayment } from "@/lib/api-client";
 import { useToast } from "@/hooks/use-toast";
+import { formatPlanBilling, formatPlanUnit } from "@/lib/utils";
 
 const loadRazorpay = () => {
   return new Promise((resolve) => {
@@ -236,7 +237,7 @@ export default function SubscriptionPlansModal({ isOpen, onClose, onSubscribed }
                       {/* Plan Price */}
                       <div className="flex items-baseline gap-1 mt-1 mb-2">
                         <span className="text-3xl font-black text-foreground">{settings?.currencyPosition === 'before' ? (settings?.currencySymbol || '₹') + (plan.totalPrice ?? plan.price) : (plan.totalPrice ?? plan.price) + ' ' + (settings?.currencySymbol || '₹')}</span>
-                        <span className="text-sm font-medium text-foreground/70">/ {plan.duration || 'month'}</span>
+                        <span className="text-sm font-medium text-foreground/70">/ {formatPlanUnit(plan)}</span>
                       </div>
 
                       {/* Plan Features */}
@@ -253,7 +254,7 @@ export default function SubscriptionPlansModal({ isOpen, onClose, onSubscribed }
                         )}
                         <li className="flex items-center gap-2.5 text-xs text-zinc-350">
                           <Check className="w-4 h-4 text-primary flex-shrink-0" />
-                          <span>Valid for <strong className="text-foreground font-semibold">{plan.durationValue} {plan.duration}</strong></span>
+                          <span>Valid for <strong className="text-foreground font-semibold">{formatPlanBilling(plan)}</strong></span>
                         </li>
                         {plan.discount > 0 && (
                           <li className="flex items-center gap-2.5 text-xs text-zinc-350">

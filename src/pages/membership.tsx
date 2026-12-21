@@ -7,6 +7,7 @@ import {
   openRazorpayCheckout,
 } from "@/lib/api-client";
 import { useSettings } from "@/contexts/SettingsContext";
+import { formatPlanBilling, formatPlanUnit } from "@/lib/utils";
 import {
   Crown, Check, ArrowLeft, Sparkles, Shield, Zap, Users, Download,
   Star, Lock, ChevronRight, Loader2, X, Wifi, Tv2, Smartphone, Globe
@@ -19,10 +20,22 @@ function getPlanFeatures(plan: any): { text: string; icon: any }[] {
   const name = (plan.name || "").toLowerCase();
   const features: { text: string; icon: any }[] = [];
   
-  if (plan.maxDevices > 0) features.push({ text: `${plan.maxDevices} device${plan.maxDevices > 1 ? "s" : ""} at once`, icon: <Smartphone className="w-3.5 h-3.5" /> });
-  if (plan.maxResolution) features.push({ text: `Up to ${plan.maxResolution} quality`, icon: <Tv2 className="w-3.5 h-3.5" /> });
-  if (plan.downloadEnabled) features.push({ text: "Offline downloads", icon: <Download className="w-3.5 h-3.5" /> });
-  if (plan.adFree) features.push({ text: "Ad-free streaming", icon: <Shield className="w-3.5 h-3.5" /> });
+  const deviceCount = plan.deviceLimit ? Number(plan.deviceLimitCount) || 1 : Number(plan.maxDevices) || 0;
+  if (deviceCount > 0) features.push({ text: `${deviceCount} device${deviceCount > 1 ? "s" : ""} at once`, icon: <Smartphone className="w-3.5 h-3.5" /> });
+  const qualities = [
+    plan.q480p && "480p",
+    plan.q720p && "720p",
+    plan.q1080p && "1080p",
+    plan.q1440p && "1440p",
+    plan.q2k && "2K",
+    plan.q4k && "4K",
+  ].filter(Boolean);
+  if (qualities.length) features.push({ text: `Up to ${qualities[qualities.length - 1]} quality`, icon: <Tv2 className="w-3.5 h-3.5" /> });
+  else if (plan.maxResolution) features.push({ text: `Up to ${plan.maxResolution} quality`, icon: <Tv2 className="w-3.5 h-3.5" /> });
+  if (plan.downloadStatus || plan.downloadEnabled) features.push({ text: "Offline downloads", icon: <Download className="w-3.5 h-3.5" /> });
+  if (plan.adFree || plan.ads === false) features.push({ text: "Ad-free streaming", icon: <Shield className="w-3.5 h-3.5" /> });
+  if (plan.ads === true) features.push({ text: "Ad-supported", icon: <Zap className="w-3.5 h-3.5" /> });
+  if (plan.videoCast) features.push({ text: "Cast to TV", icon: <Tv2 className="w-3.5 h-3.5" /> });
   if (name === "premium" || name === "vip") features.push({ text: "VIP exclusive content", icon: <Crown className="w-3.5 h-3.5" /> });
   
   if (features.length === 0) {
@@ -298,15 +311,15 @@ export default function MembershipPage() {
                               <span className="text-2xl font-black text-foreground tracking-tight">
                                 {isFree ? "Free" : formatPrice(plan.totalPrice)}
                               </span>
-                              {!isFree && plan.durationLabel && (
+                              {!isFree && (
                                 <span className="text-muted-foreground text-xs font-semibold">
-                                  / {plan.durationLabel}
+                                  / {formatPlanUnit(plan)}
                                 </span>
                               )}
                             </div>
-                            {!isFree && plan.durationValue > 1 && (
+                            {!isFree && (
                               <p className="text-muted-foreground/60 text-[11px] font-semibold mt-0.5">
-                                ≈ {formatPrice(plan.totalPrice / plan.durationValue)} per {plan.duration}
+                                {formatPlanBilling(plan)}
                               </p>
                             )}
                           </div>

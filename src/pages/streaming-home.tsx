@@ -19,7 +19,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { WebsiteReviews } from "@/components/WebsiteReviews";
 import { PortraitCard, LandscapeCard } from "@/components/ContentCard";
 import SubscriptionPlansModal from "@/components/SubscriptionPlansModal";
-import { formatPlanName, clearAppAuthSession } from "@/lib/utils";
+import { formatPlanName, clearAppAuthSession, formatPlanUnit } from "@/lib/utils";
 import { useQueryClient } from "@tanstack/react-query";
 
 /* ─── TYPES ─── */
@@ -533,7 +533,7 @@ function SubscribeBanner({ onSubscribeClick }: { onSubscribeClick: () => void })
                 <p className="text-white text-xs line-through">{formatCurrency(cheapest.originalPrice)}</p>
               )}
               <p className="text-white font-bold text-xl">
-                {formatCurrency(cheapest.price)}<span className="text-white/80 text-sm font-normal">/{cheapest.interval || "mo"}</span>
+                {formatCurrency(cheapest.price)}<span className="text-white/80 text-sm font-normal">/{formatPlanUnit(cheapest)}</span>
               </p>
             </div>
           )}

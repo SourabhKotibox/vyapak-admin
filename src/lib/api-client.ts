@@ -58,7 +58,7 @@ export const setAuthTokenGetter = (getter) => {
 const api = async (
   endpoint,
   options: ApiOptions = {}
-) => {
+): Promise<any> => {
   console.log("Calling api endpoint: ", endpoint, "with options: ", options);
   const headers: Record<string, string> = {
     ...options.headers,
@@ -98,26 +98,63 @@ const api = async (
     headers["Authorization"] = `Bearer ${token}`;
   }
 
-  // Only set Content-Type to application/json if we're not sending FormData
-  if (
-  options.body &&
-  !(options.body instanceof FormData)
-) {
-  headers["Content-Type"] = "application/json";
-}
-  const requestBody = options.body;
-  // If we have FormData and onUploadProgress, use XMLHttpRequest for progress tracking
-  if (options.body instanceof FormData && options.onUploadProgress) {
+  const readApiError = (status: number, text: string) => {
+    let data: { message?: string; error?: string } = {};
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch {
+      data = {};
+    }
+    const plain = text?.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    const message =
+      data.message ||
+      data.error ||
+      (status === 413
+        ? "Upload is too large for the server (413)."
+        : plain?.slice(0, 180)) ||
+      `API request failed (${status})`;
+    return message;
+  };
+
+  const redirectIfUnauthorized = (status: number, message: string) => {
+    if (status !== 401) return false;
+    const msg = message.toLowerCase();
+    if (!(msg.includes("expired") || msg.includes("invalid signature") || msg.includes("no authorization") || msg.includes("jwt") || msg.includes("unauthorized"))) {
+      return false;
+    }
+    if (isAppRoute) {
+      clearAppAuthSession();
+      window.location.href = "/";
+    } else {
+      localStorage.removeItem("adminAccessToken");
+      localStorage.removeItem("adminRefreshToken");
+      window.location.href = "/admin/login";
+    }
+    return true;
+  };
+
+  // Only set Content-Type to application/json if we're not sending FormData.
+  // A preset Content-Type on multipart drops the boundary and the API never sees the files.
+  if (options.body && !(options.body instanceof FormData)) {
+    headers["Content-Type"] = "application/json";
+  }
+  if (options.body instanceof FormData) {
+    delete headers["Content-Type"];
+  }
+
+  const fullUrl = `${baseUrl}${finalEndpoint}`;
+
+  // Multipart (video/artwork) always goes through XHR so large uploads report progress
+  // and a non-JSON 413 from the proxy is surfaced instead of a generic parse error.
+  if (options.body instanceof FormData) {
+    const requestBody = options.body;
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-
-      xhr.open(options.method || "POST", `${baseUrl}${finalEndpoint}`);
-      
-      // Set headers (except Content-Type for FormData)
-      Object.keys(headers).forEach(key => {
+      xhr.open(options.method || "POST", fullUrl);
+      Object.keys(headers).forEach((key) => {
+        if (key.toLowerCase() === "content-type") return;
         xhr.setRequestHeader(key, headers[key]);
       });
-
       xhr.upload.addEventListener("progress", (event) => {
         if (event.lengthComputable) {
           options.onUploadProgress?.({
@@ -126,60 +163,41 @@ const api = async (
           });
         }
       });
-
       xhr.addEventListener("load", () => {
-        try {
-          const data = JSON.parse(xhr.responseText);
-          if (xhr.status >= 200 && xhr.status < 300) {
-            resolve(data);
-          } else {
-            reject(new Error(data.error || "API request failed"));
+        const message = readApiError(xhr.status, xhr.responseText || "");
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            resolve(xhr.responseText ? JSON.parse(xhr.responseText) : {});
+          } catch {
+            reject(new Error("Upload finished but the response was not valid JSON"));
           }
-        } catch (e) {
-          reject(new Error("Failed to parse response"));
+          return;
         }
+        if (redirectIfUnauthorized(xhr.status, message)) {
+          reject(new Error(message));
+          return;
+        }
+        reject(new Error(message));
       });
-
-      xhr.addEventListener("error", () => reject(new Error("Network error")));
-      xhr.addEventListener("abort", () => reject(new Error("Request aborted")));
-
-      xhr.send(requestBody as XMLHttpRequestBodyInit);
+      xhr.addEventListener("error", () => reject(new Error("Network error during upload")));
+      xhr.addEventListener("abort", () => reject(new Error("Upload aborted")));
+      xhr.send(requestBody);
     });
   }
 
-  // For FormData requests, remove Content-Type header to let browser set it with boundary
-  const fetchHeaders = { ...headers };
-  if (options.body instanceof FormData) {
-    delete fetchHeaders["Content-Type"];
-  }
-
-  const fullUrl = `${baseUrl}${finalEndpoint}`;
-  console.log("Calling fetch to: ", fullUrl, "with headers: ", fetchHeaders);
+  console.log("Calling fetch to: ", fullUrl, "with headers: ", headers);
   const res = await fetch(fullUrl, {
     ...options,
-    headers: fetchHeaders,
+    headers,
   });
   console.log("Got response from fetch: ", res);
 
   if (!res.ok) {
-    const errorData = await res.json().catch(() => ({}));
-    console.error("Error in fetch response: ", res, errorData);
-    // Token expired or invalid — clear session and redirect to home (login modal)
-    if (res.status === 401) {
-      const msg = (errorData.message || errorData.error || "").toLowerCase();
-      if (msg.includes("expired") || msg.includes("invalid signature") || msg.includes("no authorization") || msg.includes("jwt")) {
-        if (isAppRoute) {
-          clearAppAuthSession();
-          window.location.href = "/";
-        } else {
-          localStorage.removeItem("adminAccessToken");
-          localStorage.removeItem("adminRefreshToken");
-          window.location.href = "/admin/login";
-        }
-        return;
-      }
-    }
-    throw new Error(errorData.message || errorData.error || "API request failed");
+    const text = await res.text().catch(() => "");
+    const message = readApiError(res.status, text);
+    console.error("Error in fetch response: ", res.status, message);
+    if (redirectIfUnauthorized(res.status, message)) throw new Error(message);
+    throw new Error(message);
   }
 
   return res.json();
@@ -1232,10 +1250,16 @@ export const getContentList = async (options?: {
   return api(`/contents?${params.toString()}`);
 };
 
-export const createContent = async (data, options) => {
+export const createContent = async (data, options = {}) => {
+  // POST /contents reads a JSON body. A plain object must be stringified;
+  // FormData is not parsed into request.body on this route.
+  const body =
+    data instanceof FormData || typeof data === "string"
+      ? data
+      : JSON.stringify(data ?? {});
   return api("/contents", {
     method: "POST",
-    body: data,
+    body,
     ...options,
   });
 };
@@ -1948,13 +1972,21 @@ export const getMediaFilesByFolder = async (folderId: string) => {
   return api(`/media/folders/${folderId}/files`);
 };
 
-export const uploadMediaFiles = async (folderId: string, files: File[], source?: string) => {
+export const uploadMediaFiles = async (
+  folderId: string,
+  files: File[],
+  source?: string,
+  onUploadProgress?: (progress: UploadProgress) => void,
+) => {
   const formData = new FormData();
-  files.forEach(file => formData.append('file', file));
+  // The API applies `source` only to files it has not already saved, so the field
+  // has to come before the file parts.
   if (source) formData.append('source', source);
+  files.forEach(file => formData.append('file', file));
   return api(`/media/folders/${folderId}/files`, {
     method: 'POST',
     body: formData,
+    onUploadProgress,
   });
 };
 
@@ -2226,8 +2258,8 @@ export const useGetMediaFilesByFolder = (folderId?: string) => {
 
 export const useUploadMediaFiles = () => {
   const queryClient = useQueryClient();
-  return useMutation<any, Error, { folderId: string; files: File[]; source?: string }>({
-    mutationFn: ({ folderId, files, source }) => uploadMediaFiles(folderId, files, source),
+  return useMutation<any, Error, { folderId: string; files: File[]; source?: string; onUploadProgress?: (progress: UploadProgress) => void }>({
+    mutationFn: ({ folderId, files, source, onUploadProgress }) => uploadMediaFiles(folderId, files, source, onUploadProgress),
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['media-files', variables.folderId] });
       queryClient.invalidateQueries({ queryKey: ['all-media-files'] });
@@ -2309,8 +2341,11 @@ export const useUpdateSubscriptionPlan = () => {
   const queryClient = useQueryClient();
   return useMutation<any, Error, any>({
     mutationFn: ({ id, data }: any) => updateSubscriptionPlan(id, data),
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['subscriptionPlans'] });
+      if (variables?.id) {
+        queryClient.invalidateQueries({ queryKey: ['subscriptionPlan', variables.id] });
+      }
     }
   });
 };

@@ -16,11 +16,23 @@ interface MediaPickerProps {
 
 type FileTypeFilter = "all" | "image" | "video";
 
+const FOLDER_BY_SOURCE: Record<string, string> = {
+  movie: "Movie",
+  "tv-show": "TV Show",
+  show: "TV Show",
+  drama: "Short Drama",
+  "short-drama": "Short Drama",
+  genre: "Genres",
+  banner: "Banner",
+  ads: "Ads",
+};
+
 export default function MediaPicker({ open, onClose, onSelect, source, accept = "image/*,video/*" }: MediaPickerProps) {
   const { toast } = useToast();
   const [mode, setMode] = useState<"library" | "upload">("library");
   const [selectedMedia, setSelectedMedia] = useState<any>(null);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [preview, setPreview] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [fileTypeTab, setFileTypeTab] = useState<FileTypeFilter>("all");
@@ -67,18 +79,24 @@ export default function MediaPicker({ open, onClose, onSelect, source, accept = 
       setUploading(true);
       try {
         const folders = await getMediaFolders();
+        const folderName = FOLDER_BY_SOURCE[source.toLowerCase()] || source;
         let folderId = folders?.data?.find((f: any) =>
-          f.name.toLowerCase() === source.toLowerCase()
+          f.name.toLowerCase() === folderName.toLowerCase()
         )?._id;
 
         if (!folderId) {
-          const newFolder = await createMediaFolder(source);
-          folderId = newFolder?.data?._id;
+          const newFolder = await createMediaFolder(folderName);
+          folderId = newFolder?.data?._id || newFolder?.data?.id;
         }
 
         if (!folderId) throw new Error("Failed to create or find folder");
 
-        const result = await uploadMediaFiles(folderId, [selectedMedia.file], source);
+        setUploadProgress(0);
+        const result = await uploadMediaFiles(folderId, [selectedMedia.file], source, (progress) => {
+          if (progress.total > 0) {
+            setUploadProgress(Math.round((progress.loaded / progress.total) * 100));
+          }
+        });
         await refetchMedia();
         toast({ title: "File uploaded successfully!" });
 
@@ -99,9 +117,10 @@ export default function MediaPicker({ open, onClose, onSelect, source, accept = 
         }
         handleClose();
       } catch (error: any) {
-        toast({ title: "Upload failed", description: error.message, variant: "destructive" });
+        toast({ title: "Upload failed", description: error?.message || "The file was not saved", variant: "destructive" });
       } finally {
         setUploading(false);
+        setUploadProgress(0);
       }
     }
   };
@@ -329,8 +348,19 @@ export default function MediaPicker({ open, onClose, onSelect, source, accept = 
               </div>
               <input ref={fileInputRef} type="file" accept={accept} onChange={handleFileSelect} className="hidden" />
               <p className="text-xs text-muted-foreground/80">
-                File will be saved to the <strong className="text-foreground/70">{source}</strong> folder in Media Library.
+                File will be saved to the <strong className="text-foreground/70">{FOLDER_BY_SOURCE[source.toLowerCase()] || source}</strong> folder in Media Library.
               </p>
+              {uploading && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs text-muted-foreground">
+                    <span>Uploading…</span>
+                    <span>{uploadProgress}%</span>
+                  </div>
+                  <div className="h-2 rounded-full bg-muted overflow-hidden">
+                    <div className="h-full bg-primary transition-all" style={{ width: `${uploadProgress}%` }} />
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -345,7 +375,7 @@ export default function MediaPicker({ open, onClose, onSelect, source, accept = 
             className="bg-primary hover:bg-primary/90 text-white"
           >
             {uploading && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-            {mode === "upload" ? (uploading ? "Uploading..." : "Upload & Select") : "Select"}
+            {mode === "upload" ? (uploading ? `Uploading ${uploadProgress}%` : "Upload & Select") : "Select"}
           </Button>
         </DialogFooter>
       </DialogContent>
